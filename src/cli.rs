@@ -31,7 +31,7 @@ pub enum Commands {
     Tokens(TokensArgs),
     /// Revoke ephemeral tokens immediately
     Revoke(RevokeArgs),
-    /// Start the standalone loopback HTTP proxy on 127.0.0.1
+    /// Start or manage the local loopback HTTP proxy on 127.0.0.1
     Proxy(ProxyArgs),
     /// Wrap a command with ephemeral token(s), an in-process proxy, and auto-revocation on exit
     Run(RunArgs),
@@ -44,6 +44,8 @@ pub enum Commands {
     },
     /// Update eph to the latest GitHub Release (verifies SHA-256 checksum)
     Update(UpdateArgs),
+    /// Uninstall eph and optionally remove local config, logs, and OS Keychain secrets
+    Uninstall(UninstallArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -104,8 +106,8 @@ pub struct ServiceAddArgs {
 
 #[derive(Debug, Args)]
 pub struct MintArgs {
-    /// Registered service name (interactive if omitted in a TTY)
-    pub service: Option<String>,
+    /// Registered service name
+    pub service: String,
     /// Token lifetime (e.g. 30s, 15m, 2h, 1d)
     #[arg(long, default_value = "15m")]
     pub ttl: String,
@@ -151,9 +153,31 @@ pub enum ModeArg {
     HttpsProxy,
 }
 
+#[derive(Debug, Subcommand)]
+pub enum ProxyCommands {
+    /// Start the loopback proxy in the background (writes proxy.pid & proxy.log)
+    Start(ProxyStartArgs),
+    /// Stop the background loopback proxy
+    Stop,
+    /// Check whether the background loopback proxy is running
+    Status,
+}
+
+#[derive(Debug, Args)]
+pub struct ProxyStartArgs {
+    /// Loopback port to bind on 127.0.0.1
+    #[arg(long, default_value_t = 8787)]
+    pub port: u16,
+    /// Proxy operating mode override (defaults to config.toml)
+    #[arg(long, value_enum)]
+    pub mode: Option<ModeArg>,
+}
+
 #[derive(Debug, Args)]
 pub struct ProxyArgs {
-    /// Loopback port to bind on 127.0.0.1
+    #[command(subcommand)]
+    pub action: Option<ProxyCommands>,
+    /// Loopback port to bind on 127.0.0.1 (foreground mode)
     #[arg(long, default_value_t = 8787)]
     pub port: u16,
     /// Proxy operating mode override (defaults to config.toml)
@@ -209,4 +233,14 @@ pub struct UpdateArgs {
     /// Only check if a newer version is available without installing
     #[arg(long)]
     pub check: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct UninstallArgs {
+    /// Skip confirmation prompts
+    #[arg(short = 'y', long)]
+    pub yes: bool,
+    /// Also remove ~/.config/ephtokens (DB, config, CA, logs) and OS Keychain secrets
+    #[arg(long)]
+    pub purge: bool,
 }

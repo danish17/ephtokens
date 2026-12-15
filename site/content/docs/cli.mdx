@@ -75,7 +75,12 @@ eph run \
 ## `eph proxy` & `eph logs`
 
 ```bash
-# Start standalone loopback proxy on 127.0.0.1:8787
+# Manage the standalone loopback proxy in the background
+eph proxy start --port 8787
+eph proxy status
+eph proxy stop
+
+# Or run the proxy in the foreground (Ctrl+C to stop)
 eph proxy --port 8787
 
 # Inspect recent ALLOW / DENY_* events
@@ -101,4 +106,16 @@ eph update --check
 
 # Download, verify SHA-256, and update in place
 eph update
+```
+
+## `eph uninstall`
+
+Stop any running background proxy, remove the standalone `eph` binary (or print the `cargo`/`npm` uninstall command if installed via a package manager), and optionally purge `~/.config/ephtokens` and OS Keychain secrets:
+
+```bash
+# Interactive confirmation prompts
+eph uninstall
+
+# Non-interactive full purge
+eph uninstall --yes --purge
 ```

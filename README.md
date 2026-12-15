@@ -1,5 +1,10 @@
 # ephtokens (`eph`)
 
+[![CI](https://github.com/danish17/ephtokens/actions/workflows/ci.yml/badge.svg)](https://github.com/danish17/ephtokens/actions/workflows/ci.yml)
+[![Crates.io](https://img.shields.io/crates/v/ephtokens.svg)](https://crates.io/crates/ephtokens)
+[![npm](https://img.shields.io/npm/v/ephtokens.svg)](https://www.npmjs.com/package/ephtokens)
+[![License](https://img.shields.io/badge/license-Apache--2.0-0063F3.svg)](LICENSE)
+
 ![ephtokens — Zero-leak API access for AI agents and MCP servers](site/public/og-image.png)
 
 > Zero-leak API access for AI agents and MCP servers.
@@ -80,16 +85,20 @@ eph service add custom --url https://api.example.com --auth header --header X-AP
 eph service list
 eph service remove custom
 
-# Standalone proxy + manual token minting (useful for long-lived MCP configs)
-eph proxy --port 8787
+# Standalone proxy (background daemon or foreground) + manual token minting
+eph proxy start --port 8787
+eph proxy status
+eph proxy stop
+eph proxy --port 8787  # foreground
 eph mint github --ttl 15m --max-requests 50 --allow "GET:/repos/*,GET:/user"
 eph tokens
 eph revoke tok_8f3a1c2b
 eph revoke --all
 
-# Machine-readable JSON, self-update & shell completions
+# Machine-readable JSON, self-update, uninstall & shell completions
 eph tokens --json
 eph update
+eph uninstall
 eph completions zsh > ~/.zfunc/_eph
 ```
 
