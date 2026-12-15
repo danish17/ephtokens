@@ -30,7 +30,7 @@ git push origin v0.1.0
 
 ## Deploying `site/` to Cloudflare Pages (`ephtokens.dev`)
 
-Any push to `main` that modifies `site/**` or `wrangler.jsonc` automatically triggers `.github/workflows/deploy-site.yml`, which runs:
+Any push to `main` that modifies `site/**` (including `site/wrangler.jsonc`) automatically triggers `.github/workflows/deploy-site.yml`, which runs:
 
 ```bash
 wrangler pages deploy site --project-name=ephtokens

@@ -12,6 +12,9 @@ use crate::presets::AuthType;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceRecord {
     pub name: String,
+    pub display_name: Option<String>,
+    pub description: Option<String>,
+    pub tags: Vec<String>,
     pub upstream_url: String,
     pub auth_type: AuthType,
     pub auth_header: String,
@@ -151,6 +154,9 @@ impl Store {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS services (
                 name TEXT PRIMARY KEY,
+                display_name TEXT,
+                description TEXT,
+                tags TEXT NOT NULL DEFAULT '[]',
                 upstream_url TEXT NOT NULL,
                 auth_type TEXT NOT NULL,
                 auth_header TEXT NOT NULL,
@@ -190,15 +196,27 @@ impl Store {
 
             CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_logs(timestamp DESC);",
         )?;
+        // Backward-compatible column migrations for existing state.db files.
+        for sql in [
+            "ALTER TABLE services ADD COLUMN display_name TEXT",
+            "ALTER TABLE services ADD COLUMN description TEXT",
+            "ALTER TABLE services ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
+        ] {
+            let _ = conn.execute(sql, []);
+        }
         Ok(())
     }
 
     pub fn upsert_service(&self, svc: &ServiceRecord) -> Result<()> {
         let conn = self.conn.lock().expect("store lock poisoned");
+        let tags_json = serde_json::to_string(&svc.tags)?;
         conn.execute(
-            "INSERT INTO services (name, upstream_url, auth_type, auth_header, env_token_var, env_url_var, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO services (name, display_name, description, tags, upstream_url, auth_type, auth_header, env_token_var, env_url_var, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(name) DO UPDATE SET
+               display_name = excluded.display_name,
+               description = excluded.description,
+               tags = excluded.tags,
                upstream_url = excluded.upstream_url,
                auth_type = excluded.auth_type,
                auth_header = excluded.auth_header,
@@ -206,6 +224,9 @@ impl Store {
                env_url_var = excluded.env_url_var",
             params![
                 svc.name,
+                svc.display_name,
+                svc.description,
+                tags_json,
                 svc.upstream_url,
                 svc.auth_type.as_str(),
                 svc.auth_header,
@@ -238,50 +259,42 @@ impl Store {
 
     fn get_service_with_conn(conn: &Connection, name: &str) -> Result<Option<ServiceRecord>> {
         conn.query_row(
-            "SELECT name, upstream_url, auth_type, auth_header, env_token_var, env_url_var, created_at
+            "SELECT name, display_name, description, tags, upstream_url, auth_type, auth_header, env_token_var, env_url_var, created_at
              FROM services WHERE name = ?1",
             params![name],
-            |row| {
-                let auth_str: String = row.get(2)?;
-                let created_str: String = row.get(6)?;
-                Ok(ServiceRecord {
-                    name: row.get(0)?,
-                    upstream_url: row.get(1)?,
-                    auth_type: AuthType::parse(&auth_str).unwrap_or(AuthType::Bearer),
-                    auth_header: row.get(3)?,
-                    env_token_var: row.get(4)?,
-                    env_url_var: row.get(5)?,
-                    created_at: DateTime::parse_from_rfc3339(&created_str)
-                        .map(|dt| dt.with_timezone(&Utc))
-                        .unwrap_or_else(|_| Utc::now()),
-                })
-            },
+            Self::map_service_row,
         )
         .optional()
         .map_err(Into::into)
     }
 
+    fn map_service_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ServiceRecord> {
+        let tags_str: String = row.get(3)?;
+        let auth_str: String = row.get(5)?;
+        let created_str: String = row.get(9)?;
+        Ok(ServiceRecord {
+            name: row.get(0)?,
+            display_name: row.get(1)?,
+            description: row.get(2)?,
+            tags: serde_json::from_str(&tags_str).unwrap_or_default(),
+            upstream_url: row.get(4)?,
+            auth_type: AuthType::parse(&auth_str).unwrap_or(AuthType::Bearer),
+            auth_header: row.get(6)?,
+            env_token_var: row.get(7)?,
+            env_url_var: row.get(8)?,
+            created_at: DateTime::parse_from_rfc3339(&created_str)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now()),
+        })
+    }
+
     pub fn list_services(&self) -> Result<Vec<ServiceRecord>> {
         let conn = self.conn.lock().expect("store lock poisoned");
         let mut stmt = conn.prepare(
-            "SELECT name, upstream_url, auth_type, auth_header, env_token_var, env_url_var, created_at
+            "SELECT name, display_name, description, tags, upstream_url, auth_type, auth_header, env_token_var, env_url_var, created_at
              FROM services ORDER BY name ASC",
         )?;
-        let rows = stmt.query_map([], |row| {
-            let auth_str: String = row.get(2)?;
-            let created_str: String = row.get(6)?;
-            Ok(ServiceRecord {
-                name: row.get(0)?,
-                upstream_url: row.get(1)?,
-                auth_type: AuthType::parse(&auth_str).unwrap_or(AuthType::Bearer),
-                auth_header: row.get(3)?,
-                env_token_var: row.get(4)?,
-                env_url_var: row.get(5)?,
-                created_at: DateTime::parse_from_rfc3339(&created_str)
-                    .map(|dt| dt.with_timezone(&Utc))
-                    .unwrap_or_else(|_| Utc::now()),
-            })
-        })?;
+        let rows = stmt.query_map([], Self::map_service_row)?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -591,5 +604,37 @@ impl Store {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_metadata_display_name_tags_description_roundtrip() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_service(&ServiceRecord {
+                name: "github".to_string(),
+                display_name: Some("Work GitHub".to_string()),
+                description: Some("Read-only PAT for PR reviews".to_string()),
+                tags: vec!["work".to_string(), "prod".to_string()],
+                upstream_url: "https://api.github.com".to_string(),
+                auth_type: AuthType::Bearer,
+                auth_header: "Authorization".to_string(),
+                env_token_var: Some("GITHUB_TOKEN".to_string()),
+                env_url_var: Some("GITHUB_API_URL".to_string()),
+                created_at: Utc::now(),
+            })
+            .unwrap();
+
+        let loaded = store.get_service("github").unwrap().unwrap();
+        assert_eq!(loaded.display_name.as_deref(), Some("Work GitHub"));
+        assert_eq!(
+            loaded.description.as_deref(),
+            Some("Read-only PAT for PR reviews")
+        );
+        assert_eq!(loaded.tags, vec!["work", "prod"]);
     }
 }

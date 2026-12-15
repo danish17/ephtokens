@@ -27,7 +27,7 @@ use crate::policy::normalize_path;
 use crate::presets::AuthType;
 use crate::store::{AuditDecision, NewAuditEntry, ServiceRecord, Store, TokenCheckOutcome};
 use crate::token::hash_token;
-use crate::vault::SecretVault;
+use crate::vault::{SecretVault, read_raw_secret};
 
 #[derive(Clone)]
 pub struct ProxyState {
@@ -379,7 +379,7 @@ async fn proxy_inner(
         }
     };
 
-    let secret = match state.vault.get_secret(&svc.name) {
+    let secret = match read_raw_secret(state.vault.as_ref(), &svc.name) {
         Ok(s) => s,
         Err(e) => {
             error!(service = %svc.name, error = %e, "failed reading secret from vault");

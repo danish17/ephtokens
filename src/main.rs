@@ -155,6 +155,9 @@ async fn run_interactive_menu(store: Arc<Store>, vault: Arc<dyn SecretVault>) ->
             vault.as_ref(),
             ServiceAddArgs {
                 name: None,
+                display_name: None,
+                description: None,
+                tags: None,
                 url: None,
                 auth: None,
                 header: None,
@@ -281,6 +284,9 @@ fn cmd_setup(store: &Store, vault: &dyn SecretVault, as_json: bool) -> Result<()
         vault.set_secret(preset.name, secret.trim())?;
         store.upsert_service(&ServiceRecord {
             name: preset.name.to_string(),
+            display_name: None,
+            description: None,
+            tags: Vec::new(),
             upstream_url: preset.upstream_url.to_string(),
             auth_type: preset.auth_type,
             auth_header: preset.auth_header.to_string(),
@@ -382,8 +388,22 @@ fn cmd_service_add(
 
     vault.set_secret(&name, secret.trim())?;
 
+    let tags: Vec<String> = args
+        .tags
+        .as_deref()
+        .map(|raw| {
+            raw.split(',')
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
     let record = ServiceRecord {
         name: name.clone(),
+        display_name: args.display_name.clone(),
+        description: args.description.clone(),
+        tags: tags.clone(),
         upstream_url: upstream_url.clone(),
         auth_type,
         auth_header: auth_header.clone(),
@@ -396,6 +416,9 @@ fn cmd_service_add(
     if as_json {
         output::print_json(&json!({
             "service": name,
+            "display_name": args.display_name,
+            "description": args.description,
+            "tags": tags,
             "upstream_url": upstream_url,
             "auth_type": auth_type.as_str(),
             "auth_header": auth_header,
@@ -446,6 +469,9 @@ fn cmd_service_list(store: &Store, vault: &dyn SecretVault, as_json: bool) -> Re
                 let keychain = vault.has_secret(&svc.name);
                 json!({
                     "name": svc.name,
+                    "display_name": svc.display_name,
+                    "description": svc.description,
+                    "tags": svc.tags,
                     "upstream_url": svc.upstream_url,
                     "auth_type": svc.auth_type.as_str(),
                     "auth_header": svc.auth_header,
@@ -464,18 +490,33 @@ fn cmd_service_list(store: &Store, vault: &dyn SecretVault, as_json: bool) -> Re
         return Ok(());
     }
 
-    let mut table = output::new_table(&["NAME", "UPSTREAM URL", "AUTH", "HEADER", "KEYCHAIN"]);
+    let mut table = output::new_table(&[
+        "SERVICE",
+        "NAME",
+        "UPSTREAM URL",
+        "AUTH",
+        "TAGS",
+        "DESCRIPTION",
+        "KEYCHAIN",
+    ]);
     for svc in services {
         let keychain_cell = if vault.has_secret(&svc.name) {
             Cell::new("present").fg(Color::Green)
         } else {
             Cell::new("missing").fg(Color::Red)
         };
+        let tags_str = if svc.tags.is_empty() {
+            "-".to_string()
+        } else {
+            svc.tags.join(", ")
+        };
         table.add_row(vec![
-            Cell::new(svc.name).add_attribute(Attribute::Bold),
+            Cell::new(&svc.name).add_attribute(Attribute::Bold),
+            Cell::new(svc.display_name.as_deref().unwrap_or("-")),
             Cell::new(svc.upstream_url),
-            Cell::new(svc.auth_type.as_str()),
-            Cell::new(svc.auth_header),
+            Cell::new(format!("{}: {}", svc.auth_type.as_str(), svc.auth_header)),
+            Cell::new(tags_str).fg(Color::Cyan),
+            Cell::new(svc.description.as_deref().unwrap_or("-")),
             keychain_cell,
         ]);
     }

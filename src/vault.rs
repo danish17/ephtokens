@@ -15,13 +15,42 @@ pub enum VaultError {
     Backend(String),
 }
 
-pub trait SecretVault: Send + Sync {
+mod sealed {
+    use super::*;
+
+    pub trait RawSecret {
+        fn get_raw_secret(&self, service: &str) -> Result<Zeroizing<String>>;
+    }
+}
+
+/// Mask a secret for safe display (e.g. `ghp_real_secret_123` -> `ghp_..._123`).
+/// Short secrets (<= 8 chars) are fully masked as `****`.
+pub fn mask_secret(secret: &str) -> String {
+    let chars: Vec<char> = secret.chars().collect();
+    if chars.len() <= 8 {
+        return "****".to_string();
+    }
+    let prefix: String = chars[..4].iter().collect();
+    let suffix: String = chars[chars.len() - 4..].iter().collect();
+    format!("{prefix}...{suffix}")
+}
+
+#[allow(private_bounds)]
+pub trait SecretVault: sealed::RawSecret + Send + Sync {
     fn set_secret(&self, service: &str, secret: &str) -> Result<()>;
-    fn get_secret(&self, service: &str) -> Result<Zeroizing<String>>;
+    /// Returns a masked representation of the stored secret (never the raw value).
+    fn get_secret(&self, service: &str) -> Result<String> {
+        let raw = self.get_raw_secret(service)?;
+        Ok(mask_secret(&raw))
+    }
     fn delete_secret(&self, service: &str) -> Result<()>;
     fn has_secret(&self, service: &str) -> bool {
-        self.get_secret(service).is_ok()
+        self.get_raw_secret(service).is_ok()
     }
+}
+
+pub(crate) fn read_raw_secret(vault: &dyn SecretVault, service: &str) -> Result<Zeroizing<String>> {
+    vault.get_raw_secret(service)
 }
 
 #[derive(Debug, Default)]
@@ -36,6 +65,17 @@ impl KeyringVault {
     }
 }
 
+impl sealed::RawSecret for KeyringVault {
+    fn get_raw_secret(&self, service: &str) -> Result<Zeroizing<String>> {
+        let entry = Self::entry(service)?;
+        match entry.get_password() {
+            Ok(pw) => Ok(Zeroizing::new(pw)),
+            Err(keyring::Error::NoEntry) => Err(VaultError::NotFound(service.to_string()).into()),
+            Err(e) => Err(VaultError::Backend(e.to_string()).into()),
+        }
+    }
+}
+
 impl SecretVault for KeyringVault {
     fn set_secret(&self, service: &str, secret: &str) -> Result<()> {
         let entry = Self::entry(service)?;
@@ -43,15 +83,6 @@ impl SecretVault for KeyringVault {
             .set_password(secret)
             .map_err(|e| VaultError::Backend(e.to_string()))?;
         Ok(())
-    }
-
-    fn get_secret(&self, service: &str) -> Result<Zeroizing<String>> {
-        let entry = Self::entry(service)?;
-        match entry.get_password() {
-            Ok(pw) => Ok(Zeroizing::new(pw)),
-            Err(keyring::Error::NoEntry) => Err(VaultError::NotFound(service.to_string()).into()),
-            Err(e) => Err(VaultError::Backend(e.to_string()).into()),
-        }
     }
 
     fn delete_secret(&self, service: &str) -> Result<()> {
@@ -74,6 +105,19 @@ impl MemoryVault {
     }
 }
 
+impl sealed::RawSecret for MemoryVault {
+    fn get_raw_secret(&self, service: &str) -> Result<Zeroizing<String>> {
+        let guard = self
+            .secrets
+            .read()
+            .map_err(|_| VaultError::Backend("memory vault lock poisoned".to_string()))?;
+        guard
+            .get(service)
+            .cloned()
+            .ok_or_else(|| VaultError::NotFound(service.to_string()).into())
+    }
+}
+
 impl SecretVault for MemoryVault {
     fn set_secret(&self, service: &str, secret: &str) -> Result<()> {
         let mut guard = self
@@ -84,17 +128,6 @@ impl SecretVault for MemoryVault {
         Ok(())
     }
 
-    fn get_secret(&self, service: &str) -> Result<Zeroizing<String>> {
-        let guard = self
-            .secrets
-            .read()
-            .map_err(|_| VaultError::Backend("memory vault lock poisoned".to_string()))?;
-        guard
-            .get(service)
-            .cloned()
-            .ok_or_else(|| VaultError::NotFound(service.to_string()).into())
-    }
-
     fn delete_secret(&self, service: &str) -> Result<()> {
         let mut guard = self
             .secrets
@@ -102,5 +135,22 @@ impl SecretVault for MemoryVault {
             .map_err(|_| VaultError::Backend("memory vault lock poisoned".to_string()))?;
         guard.remove(service);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_secret_returns_masked_value() {
+        let vault = MemoryVault::new();
+        vault
+            .set_secret("github", "ghp_real_secret_value_1234")
+            .unwrap();
+        assert_eq!(vault.get_secret("github").unwrap(), "ghp_...1234");
+
+        vault.set_secret("short", "abc123").unwrap();
+        assert_eq!(vault.get_secret("short").unwrap(), "****");
     }
 }

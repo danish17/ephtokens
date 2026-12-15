@@ -68,6 +68,15 @@ pub enum AuthSchemeArg {
 pub struct ServiceAddArgs {
     /// Service name (e.g. github, openai, custom-api); interactive if omitted in a TTY
     pub name: Option<String>,
+    /// Human-readable display name (e.g. "Work GitHub")
+    #[arg(long = "display-name")]
+    pub display_name: Option<String>,
+    /// Optional description of this vault entry
+    #[arg(long, alias = "desc")]
+    pub description: Option<String>,
+    /// Comma-separated tags (e.g. "work,prod")
+    #[arg(long)]
+    pub tags: Option<String>,
     /// Upstream base URL (e.g. https://api.github.com)
     #[arg(long)]
     pub url: Option<String>,

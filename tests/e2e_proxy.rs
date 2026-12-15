@@ -93,6 +93,9 @@ fn setup_service(
     store
         .upsert_service(&ServiceRecord {
             name: name.to_string(),
+            display_name: None,
+            description: None,
+            tags: Vec::new(),
             upstream_url: upstream_url.to_string(),
             auth_type,
             auth_header: auth_header.to_string(),
