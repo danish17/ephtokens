@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1] - 2026-12-15
+
+- Added `eph proxy start`, `eph proxy stop`, and `eph proxy status` for background proxy lifecycle management (with foreground `eph proxy` preserved).
+- Added `eph uninstall` with confirmation prompt and optional `--yes --purge` cleanup for `~/.config/ephtokens` and OS Keychain secrets.
+- Removed unnecessary interactive prompts from bare `eph` (now prints help), `eph mint`, and `eph revoke`, keeping interactive wizards for `eph setup` and `eph service add`.
+- Colorized `site/public/install.sh` with TTY-aware brand accents and geometric step indicators.
+- Added CI, Crates.io, npm, and Apache-2.0 badges to `README.md` and updated CLI documentation.
+
 ## [0.2.0] - 2026-12-15
 
 - Added `eph update` (`--check`, `--json`) with SHA-256 verification against GitHub Release `checksums.txt`.

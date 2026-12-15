@@ -1,5 +1,10 @@
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
@@ -11,8 +16,9 @@ use zeroize::Zeroizing;
 
 use ephtokens::ca::LocalCa;
 use ephtokens::cli::{
-    AuthSchemeArg, Cli, Commands, LogsArgs, MintArgs, ModeArg, ProxyArgs, RevokeArgs, RunArgs,
-    ServiceAddArgs, ServiceCommands, TokensArgs, UpdateArgs,
+    AuthSchemeArg, Cli, Commands, LogsArgs, MintArgs, ModeArg, ProxyArgs, ProxyCommands,
+    ProxyStartArgs, RevokeArgs, RunArgs, ServiceAddArgs, ServiceCommands, TokensArgs,
+    UninstallArgs, UpdateArgs,
 };
 use ephtokens::config::{AppConfig, OperatingMode};
 use ephtokens::output;
@@ -57,12 +63,9 @@ async fn run_cli() -> Result<()> {
     let command = match cli.command {
         Some(cmd) => cmd,
         None => {
-            if !output::is_tty() || as_json {
-                Cli::command().print_help()?;
-                println!();
-                return Ok(());
-            }
-            return run_interactive_menu(store, vault).await;
+            Cli::command().print_help()?;
+            println!();
+            return Ok(());
         }
     };
 
@@ -87,119 +90,12 @@ async fn dispatch_command(
         Commands::Mint(args) => cmd_mint(&store, vault.as_ref(), args, as_json),
         Commands::Tokens(args) => cmd_tokens(&store, args, as_json),
         Commands::Revoke(args) => cmd_revoke(&store, args, as_json),
-        Commands::Proxy(args) => cmd_proxy(store, vault, args).await,
+        Commands::Proxy(args) => cmd_proxy(store, vault, args, as_json).await,
         Commands::Run(args) => cmd_run(store, vault, args).await,
         Commands::Logs(args) => cmd_logs(&store, args, as_json),
         Commands::Update(args) => cmd_update(args, as_json).await,
+        Commands::Uninstall(args) => cmd_uninstall(&store, vault.as_ref(), args, as_json),
         Commands::Completions { .. } => unreachable!(),
-    }
-}
-
-async fn run_interactive_menu(store: Arc<Store>, vault: Arc<dyn SecretVault>) -> Result<()> {
-    cliclack::intro("ephtokens (eph) — Local Ephemeral Secrets")?;
-
-    let action = cliclack::select("What would you like to do?")
-        .item(
-            "setup",
-            "Setup wizard",
-            "Choose proxy mode & configure presets",
-        )
-        .item(
-            "mint",
-            "Mint ephemeral token",
-            "Create a scoped, short-lived eph_ token",
-        )
-        .item(
-            "service_add",
-            "Add service",
-            "Store a real API key in the OS Keychain",
-        )
-        .item(
-            "service_list",
-            "List services",
-            "View registered services & keychain status",
-        )
-        .item(
-            "tokens",
-            "List tokens",
-            "Inspect active, expired, and revoked tokens",
-        )
-        .item(
-            "revoke",
-            "Revoke tokens",
-            "Immediately revoke active tokens",
-        )
-        .item("logs", "View audit logs", "Inspect recent proxied requests")
-        .item("proxy", "Start proxy", "Run standalone loopback proxy")
-        .interact()?;
-
-    cliclack::outro("")?;
-
-    match action {
-        "setup" => cmd_setup(&store, vault.as_ref(), false),
-        "mint" => cmd_mint(
-            &store,
-            vault.as_ref(),
-            MintArgs {
-                service: None,
-                ttl: "15m".to_string(),
-                max_requests: None,
-                allow: None,
-                allow_all: false,
-                label: None,
-                port: 8787,
-            },
-            false,
-        ),
-        "service_add" => cmd_service_add(
-            &store,
-            vault.as_ref(),
-            ServiceAddArgs {
-                name: None,
-                display_name: None,
-                description: None,
-                tags: None,
-                url: None,
-                auth: None,
-                header: None,
-                token_env: None,
-                url_env: None,
-                preset: None,
-                secret_stdin: false,
-            },
-            false,
-        ),
-        "service_list" => cmd_service_list(&store, vault.as_ref(), false),
-        "tokens" => cmd_tokens(&store, TokensArgs { service: None }, false),
-        "revoke" => cmd_revoke(
-            &store,
-            RevokeArgs {
-                token_id: None,
-                all: false,
-                service: None,
-            },
-            false,
-        ),
-        "logs" => cmd_logs(
-            &store,
-            LogsArgs {
-                limit: 20,
-                service: None,
-            },
-            false,
-        ),
-        "proxy" => {
-            cmd_proxy(
-                store,
-                vault,
-                ProxyArgs {
-                    port: 8787,
-                    mode: None,
-                },
-            )
-            .await
-        }
-        _ => Ok(()),
     }
 }
 
@@ -548,26 +444,7 @@ fn cmd_service_remove(
 }
 
 fn cmd_mint(store: &Store, vault: &dyn SecretVault, args: MintArgs, as_json: bool) -> Result<()> {
-    let interactive = output::is_tty() && !as_json && args.service.is_none();
-
-    let service_name = match args.service {
-        Some(s) => s,
-        None => {
-            if !output::is_tty() || as_json {
-                bail!("missing <service>");
-            }
-            let services = store.list_services()?;
-            if services.is_empty() {
-                bail!("no services registered; run `eph setup` first");
-            }
-            cliclack::intro("Mint Ephemeral Token")?;
-            let mut sel = cliclack::select("Select service");
-            for s in &services {
-                sel = sel.item(s.name.as_str(), s.name.as_str(), s.upstream_url.as_str());
-            }
-            sel.interact()?.to_string()
-        }
-    };
+    let service_name = args.service;
 
     let svc = store
         .get_service(&service_name)?
@@ -580,26 +457,9 @@ fn cmd_mint(store: &Store, vault: &dyn SecretVault, args: MintArgs, as_json: boo
         );
     }
 
-    let (ttl_str, allow_str, allow_all) = if interactive {
-        let ttl_in: String = cliclack::input("Token TTL (e.g. 30s, 15m, 2h, 1d)")
-            .default_input(&args.ttl)
-            .interact()?;
-        let scope_in: String =
-            cliclack::input("Allowed scopes (e.g. GET:/repos/*,GET:/user or * for all)")
-                .default_input("GET:/**")
-                .interact()?;
-        if scope_in.trim() == "*" || scope_in.trim() == "*:/**" {
-            (ttl_in, None, true)
-        } else {
-            (ttl_in, Some(scope_in), false)
-        }
-    } else {
-        (args.ttl, args.allow, args.allow_all)
-    };
-
-    let (allowed_methods, allowed_paths) = if allow_all {
+    let (allowed_methods, allowed_paths) = if args.allow_all {
         (vec!["*".to_string()], vec!["/**".to_string()])
-    } else if let Some(ref allow_val) = allow_str {
+    } else if let Some(ref allow_val) = args.allow {
         parse_scope_list(allow_val)?
     } else {
         bail!(
@@ -607,7 +467,7 @@ fn cmd_mint(store: &Store, vault: &dyn SecretVault, args: MintArgs, as_json: boo
         );
     };
 
-    let ttl = parse_duration(&ttl_str)?;
+    let ttl = parse_duration(&args.ttl)?;
     let now = Utc::now();
     let expires_at = now + ttl;
     let generated = generate_token();
@@ -803,40 +663,267 @@ fn cmd_revoke(store: &Store, args: RevokeArgs, as_json: bool) -> Result<()> {
         return Ok(());
     }
 
-    if output::is_tty() && !as_json {
-        let now = Utc::now();
-        let active: Vec<_> = store
-            .list_tokens(None)?
-            .into_iter()
-            .filter(|t| t.revoked_at.is_none() && t.expires_at > now)
-            .collect();
-        if active.is_empty() {
-            println!("No active tokens to revoke.");
-            return Ok(());
-        }
-        let mut ms = cliclack::multiselect("Select active tokens to revoke").required(false);
-        for tok in &active {
-            ms = ms.item(
-                tok.id.as_str(),
-                format!("{} ({})", tok.id, tok.service),
-                tok.label.as_deref().unwrap_or("unlabeled"),
-            );
-        }
-        let selected: Vec<&str> = ms.interact()?;
-        for id in selected {
-            let _ = store.revoke_token(id)?;
-            println!("{} '{id}'", output::warn_label("Revoked"));
-        }
-        return Ok(());
-    }
-
     bail!("specify <token_id>, --service <name>, or --all");
 }
 
-async fn cmd_proxy(store: Arc<Store>, vault: Arc<dyn SecretVault>, args: ProxyArgs) -> Result<()> {
+fn proxy_pid_path() -> Result<PathBuf> {
+    Ok(AppConfig::config_dir()?.join("proxy.pid"))
+}
+
+fn proxy_log_path() -> Result<PathBuf> {
+    Ok(AppConfig::config_dir()?.join("proxy.log"))
+}
+
+fn read_proxy_pid() -> Result<Option<(u32, u16)>> {
+    let path = proxy_pid_path()?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&path).context("failed to read proxy.pid")?;
+    let mut lines = content.lines();
+    let Some(pid_str) = lines.next() else {
+        return Ok(None);
+    };
+    let Ok(pid) = pid_str.trim().parse::<u32>() else {
+        return Ok(None);
+    };
+    let port = lines
+        .next()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(8787);
+    Ok(Some((pid, port)))
+}
+
+fn is_loopback_listening(port: u16) -> bool {
+    TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(150),
+    )
+    .is_ok()
+}
+
+fn is_pid_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(windows)]
+    {
+        Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(&pid.to_string()))
+    }
+}
+
+async fn cmd_proxy(
+    store: Arc<Store>,
+    vault: Arc<dyn SecretVault>,
+    args: ProxyArgs,
+    as_json: bool,
+) -> Result<()> {
+    match args.action {
+        Some(ProxyCommands::Start(start_args)) => cmd_proxy_start(start_args, as_json).await,
+        Some(ProxyCommands::Stop) => cmd_proxy_stop(as_json),
+        Some(ProxyCommands::Status) => cmd_proxy_status(as_json),
+        None => cmd_proxy_foreground(store, vault, args.port, args.mode).await,
+    }
+}
+
+async fn cmd_proxy_start(args: ProxyStartArgs, as_json: bool) -> Result<()> {
+    let pid_path = proxy_pid_path()?;
+    if let Some((pid, port)) = read_proxy_pid()? {
+        if is_pid_alive(pid) {
+            if as_json {
+                output::print_json(&json!({
+                    "running": true,
+                    "already_running": true,
+                    "pid": pid,
+                    "port": port,
+                    "url": format!("http://127.0.0.1:{port}")
+                }));
+            } else {
+                println!(
+                    "{} http://127.0.0.1:{port} (pid {pid})",
+                    output::ok_label("ephtokens proxy already running on")
+                );
+            }
+            return Ok(());
+        }
+        let _ = fs::remove_file(&pid_path);
+    }
+
+    let log_path = proxy_log_path()?;
+    if let Some(parent) = log_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let log_out = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .with_context(|| format!("failed to open {}", log_path.display()))?;
+    let log_err = log_out.try_clone()?;
+
+    let exe = std::env::current_exe().context("failed to locate current executable")?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("proxy").arg("--port").arg(args.port.to_string());
+    if let Some(mode) = args.mode {
+        let mode_str = match mode {
+            ModeArg::Loopback => "loopback",
+            ModeArg::HttpsProxy => "https-proxy",
+        };
+        cmd.arg("--mode").arg(mode_str);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::from(log_out))
+        .stderr(Stdio::from(log_err));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
+    let mut child = cmd.spawn().context("failed to spawn background proxy")?;
+    let pid = child.id();
+    fs::write(&pid_path, format!("{pid}\n{}\n", args.port))
+        .with_context(|| format!("failed to write {}", pid_path.display()))?;
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if let Some(status) = child.try_wait()? {
+            let _ = fs::remove_file(&pid_path);
+            bail!(
+                "background proxy exited immediately ({status}); check {}",
+                log_path.display()
+            );
+        }
+        if is_loopback_listening(args.port) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    if as_json {
+        output::print_json(&json!({
+            "running": true,
+            "pid": pid,
+            "port": args.port,
+            "url": format!("http://127.0.0.1:{}", args.port),
+            "log": log_path.display().to_string()
+        }));
+    } else {
+        println!(
+            "{} http://127.0.0.1:{} (pid {pid})",
+            output::ok_label("ephtokens proxy started on"),
+            args.port
+        );
+        println!("{} {}", output::dim_label("Logs:"), log_path.display());
+    }
+    Ok(())
+}
+
+fn cmd_proxy_stop(as_json: bool) -> Result<()> {
+    let pid_path = proxy_pid_path()?;
+    let Some((pid, port)) = read_proxy_pid()? else {
+        if as_json {
+            output::print_json(&json!({ "stopped": false, "reason": "not running" }));
+        } else {
+            println!("ephtokens proxy is not running.");
+        }
+        return Ok(());
+    };
+
+    if is_pid_alive(pid) {
+        #[cfg(unix)]
+        {
+            let _ = Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        #[cfg(windows)]
+        {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/F"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && is_pid_alive(pid) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    let _ = fs::remove_file(&pid_path);
+    if as_json {
+        output::print_json(&json!({ "stopped": true, "pid": pid, "port": port }));
+    } else {
+        println!(
+            "{} (pid {pid}, port {port})",
+            output::warn_label("Stopped ephtokens proxy")
+        );
+    }
+    Ok(())
+}
+
+fn cmd_proxy_status(as_json: bool) -> Result<()> {
+    let pid_path = proxy_pid_path()?;
+    let log_path = proxy_log_path()?;
+    let entry = read_proxy_pid()?;
+
+    let (running, pid, port) = match entry {
+        Some((p, pt)) if is_pid_alive(p) => (is_loopback_listening(pt), Some(p), Some(pt)),
+        Some(_) => {
+            let _ = fs::remove_file(&pid_path);
+            (false, None, None)
+        }
+        None => (false, None, None),
+    };
+
+    if as_json {
+        output::print_json(&json!({
+            "running": running,
+            "pid": pid,
+            "port": port,
+            "url": port.map(|p| format!("http://127.0.0.1:{p}")),
+            "log": log_path.display().to_string()
+        }));
+    } else if let (true, Some(p), Some(pt)) = (running, pid, port) {
+        println!(
+            "{} http://127.0.0.1:{pt} (pid {p})",
+            output::ok_label("ephtokens proxy running on")
+        );
+        println!("{} {}", output::dim_label("Logs:"), log_path.display());
+    } else if let (Some(p), Some(pt)) = (pid, port) {
+        println!(
+            "{} (pid {p}, port {pt} not listening)",
+            output::warn_label("ephtokens proxy starting or unreachable")
+        );
+    } else {
+        println!("ephtokens proxy is not running.");
+    }
+    Ok(())
+}
+
+async fn cmd_proxy_foreground(
+    store: Arc<Store>,
+    vault: Arc<dyn SecretVault>,
+    port: u16,
+    mode_arg: Option<ModeArg>,
+) -> Result<()> {
     let cfg = AppConfig::load_default()?;
-    let mode = resolve_mode(args.mode, &cfg);
-    let (listener, local_addr) = bind_loopback(args.port).await?;
+    let mode = resolve_mode(mode_arg, &cfg);
+    let (listener, local_addr) = bind_loopback(port).await?;
     let mut state = ProxyState::new(store, vault)?;
 
     if mode == OperatingMode::HttpsProxy {
@@ -1143,6 +1230,164 @@ async fn cmd_update(args: UpdateArgs, as_json: bool) -> Result<()> {
             output::ok_label("Updated"),
             output::cyan_label(&format!("v{latest}")),
             exe_path.display()
+        );
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstallOrigin {
+    Standalone,
+    Cargo,
+    Npm,
+}
+
+fn detect_install_origin(exe_path: &std::path::Path) -> InstallOrigin {
+    let s = exe_path.to_string_lossy();
+    if s.contains(".cargo/bin") || s.contains(".cargo\\bin") {
+        InstallOrigin::Cargo
+    } else if s.contains("node_modules") {
+        InstallOrigin::Npm
+    } else {
+        InstallOrigin::Standalone
+    }
+}
+
+fn cmd_uninstall(
+    store: &Store,
+    vault: &dyn SecretVault,
+    args: UninstallArgs,
+    as_json: bool,
+) -> Result<()> {
+    let exe_path = std::env::current_exe().context("failed to locate current executable")?;
+    let config_dir = AppConfig::config_dir()?;
+    let origin = detect_install_origin(&exe_path);
+
+    let purge = if args.yes {
+        args.purge
+    } else {
+        if !output::is_tty() || as_json {
+            bail!("refusing to uninstall non-interactively without --yes");
+        }
+        cliclack::intro("Uninstall ephtokens")?;
+        let confirm = cliclack::confirm(format!("Remove eph ({})?", exe_path.display()))
+            .initial_value(false)
+            .interact()?;
+        if !confirm {
+            cliclack::outro("Cancelled.")?;
+            return Ok(());
+        }
+        if args.purge {
+            true
+        } else {
+            cliclack::confirm(format!(
+                "Also delete {} and all OS Keychain secrets?",
+                config_dir.display()
+            ))
+            .initial_value(false)
+            .interact()?
+        }
+    };
+
+    // Stop background proxy if running.
+    if let Ok(Some((pid, _))) = read_proxy_pid()
+        && is_pid_alive(pid)
+    {
+        #[cfg(unix)]
+        {
+            let _ = Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        #[cfg(windows)]
+        {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/F"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    if let Ok(pid_path) = proxy_pid_path() {
+        let _ = fs::remove_file(pid_path);
+    }
+
+    let mut deleted_secrets = 0usize;
+    let mut purged_config = false;
+    if purge {
+        for svc in store.list_services().unwrap_or_default() {
+            if vault.delete_secret(&svc.name).is_ok() {
+                deleted_secrets += 1;
+            }
+        }
+        if config_dir.exists() {
+            fs::remove_dir_all(&config_dir)
+                .with_context(|| format!("failed to remove {}", config_dir.display()))?;
+            purged_config = true;
+        }
+    }
+
+    let mut binary_removed = false;
+    let mut manual_cmd: Option<&'static str> = None;
+    match origin {
+        InstallOrigin::Cargo => {
+            manual_cmd = Some("cargo uninstall ephtokens");
+        }
+        InstallOrigin::Npm => {
+            manual_cmd = Some("npm uninstall -g ephtokens");
+        }
+        InstallOrigin::Standalone => {
+            #[cfg(unix)]
+            {
+                fs::remove_file(&exe_path)
+                    .with_context(|| format!("failed to remove {}", exe_path.display()))?;
+                binary_removed = true;
+            }
+            #[cfg(windows)]
+            {
+                manual_cmd = Some("Remove-Item (Get-Command eph).Source");
+            }
+        }
+    }
+
+    if as_json {
+        output::print_json(&json!({
+            "uninstalled": true,
+            "binary_removed": binary_removed,
+            "path": exe_path.display().to_string(),
+            "purged_config": purged_config,
+            "deleted_secrets": deleted_secrets,
+            "manual_command": manual_cmd,
+        }));
+        return Ok(());
+    }
+
+    if binary_removed {
+        println!(
+            "{} {}",
+            output::ok_label("Removed binary"),
+            exe_path.display()
+        );
+    } else if let Some(cmd) = manual_cmd {
+        println!(
+            "{} installed via package manager; run `{cmd}` to remove the binary.",
+            output::warn_label("Note:")
+        );
+    }
+
+    if purge {
+        println!(
+            "{} deleted {deleted_secrets} keychain secret(s) and {}",
+            output::ok_label("Purged"),
+            config_dir.display()
+        );
+    } else {
+        println!(
+            "{} kept {} and OS Keychain secrets (pass --purge to remove).",
+            output::dim_label("Kept:"),
+            config_dir.display()
         );
     }
     Ok(())
