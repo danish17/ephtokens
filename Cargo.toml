@@ -1,6 +1,6 @@
 [package]
 name = "ephtokens"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["Danish Shakeel <danishshakeel54@gmail.com>", "Alesia <https://getalesia.com>"]
 description = "Local ephemeral token minter and loopback HTTP proxy backed by the OS Keychain"

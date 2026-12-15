@@ -1,6 +1,6 @@
 {
   "name": "ephtokens",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ephemeral API tokens & local loopback proxy backed by your OS Keychain",
   "license": "Apache-2.0",
   "author": "Danish Shakeel <danishshakeel54@gmail.com>",
