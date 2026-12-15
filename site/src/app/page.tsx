@@ -199,7 +199,7 @@ export default function Home() {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="GitHub repository"
-                className="inline-flex items-center gap-2 rounded-lg bg-white/75 px-2.5 sm:px-3.5 py-1.5 text-sm font-medium text-[#303030] shadow-sm backdrop-blur-sm transition hover:bg-white dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
+                className="inline-flex h-9 w-9 sm:w-auto items-center justify-center gap-2 rounded-lg bg-white/75 sm:px-3.5 text-sm font-medium text-[#303030] shadow-sm backdrop-blur-sm transition hover:bg-white dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
               >
                 <GitHubIcon />
                 <span className="hidden sm:inline">GitHub</span>
