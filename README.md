@@ -13,16 +13,24 @@ AI agents and local MCP servers love reading raw API keys (`ghp_...`, `sk_live_.
 
 ## Install
 
+**Shell installer (macOS / Linux):**
+
 ```bash
-cargo install ephtokens
+curl -fsSL https://ephtokens.dev/install.sh | sh
 ```
 
-Or build from source:
+**npm / npx (macOS / Linux / Windows):**
 
 ```bash
-git clone https://github.com/danishshakeel/ephtokens
-cd ephtokens
-cargo install --path .
+npm install -g ephtokens
+# or run directly:
+npx ephtokens setup
+```
+
+**Cargo (Rust):**
+
+```bash
+cargo install ephtokens
 ```
 
 ## Quickstart

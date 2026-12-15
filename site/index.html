@@ -41,14 +41,21 @@
           <strong>ephtokens</strong> keeps real secrets in your OS Keychain and hands child processes short-lived, method- and path-scoped <code>eph_</code> tokens that auto-revoke on exit.
         </p>
 
-        <div class="install-bar">
-          <div class="install-cmd">
-            <span class="prompt">$</span>
-            <code id="install-text">cargo install ephtokens && eph setup</code>
+        <div class="install-box">
+          <div class="install-tabs" role="tablist" aria-label="Install method">
+            <button class="install-tab active" data-install="curl" role="tab" aria-selected="true">curl</button>
+            <button class="install-tab" data-install="npm" role="tab" aria-selected="false">npm</button>
+            <button class="install-tab" data-install="cargo" role="tab" aria-selected="false">cargo</button>
           </div>
-          <button class="copy-btn" data-copy="cargo install ephtokens && eph setup" aria-label="Copy install command">
-            Copy
-          </button>
+          <div class="install-bar">
+            <div class="install-cmd">
+              <span class="prompt">$</span>
+              <code id="install-text">curl -fsSL https://ephtokens.dev/install.sh | sh</code>
+            </div>
+            <button class="copy-btn" id="install-copy" data-copy="curl -fsSL https://ephtokens.dev/install.sh | sh" aria-label="Copy install command">
+              Copy
+            </button>
+          </div>
         </div>
 
         <div class="hero-meta">

@@ -122,6 +122,29 @@ simButtons.forEach((btn) => {
 });
 renderSim("GET /repos/octocat/Hello-World");
 
+const INSTALL_CMDS = {
+  curl: "curl -fsSL https://ephtokens.dev/install.sh | sh",
+  npm: "npm i -g ephtokens && eph setup",
+  cargo: "cargo install ephtokens && eph setup"
+};
+
+const installText = document.getElementById("install-text");
+const installCopy = document.getElementById("install-copy");
+const installTabs = document.querySelectorAll(".install-tab");
+
+installTabs.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.install;
+    installTabs.forEach((b) => {
+      const active = b === btn;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    installText.textContent = INSTALL_CMDS[key];
+    installCopy.dataset.copy = INSTALL_CMDS[key];
+  });
+});
+
 document.querySelectorAll(".copy-btn").forEach((btn) => {
   btn.addEventListener("click", async () => {
     try {

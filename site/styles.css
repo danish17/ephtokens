@@ -181,6 +181,33 @@ h1 code {
   color: var(--text);
 }
 
+.install-box {
+  max-width: 540px;
+}
+
+.install-tabs {
+  display: inline-flex;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+}
+
+.install-tab {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.25rem 0.65rem;
+  cursor: pointer;
+}
+
+.install-tab.active {
+  color: var(--mint);
+  border-color: rgba(52, 211, 153, 0.4);
+  background: var(--mint-dim);
+}
+
 .install-bar {
   display: flex;
   align-items: center;
@@ -190,7 +217,6 @@ h1 code {
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   padding: 0.72rem 0.85rem 0.72rem 1rem;
-  max-width: 520px;
 }
 
 .install-cmd {
