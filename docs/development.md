@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Rust toolchain (1.85+ / Edition 2024) with `rustfmt` and `clippy`
-- On Linux: a D-Bus Secret Service daemon (`gnome-keyring` or `kwallet`) for manual `KeyringVault` testing (automated tests use `MemoryVault`)
+- On Linux: `libdbus-1-dev` and `pkg-config` for building (`sudo apt install libdbus-1-dev pkg-config`), plus a D-Bus Secret Service daemon (`gnome-keyring` or `kwallet`) for manual `KeyringVault` testing (automated tests use `MemoryVault`)
 
 ## Local Setup
 
