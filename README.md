@@ -1,5 +1,7 @@
 # ephtokens (`eph`)
 
+![ephtokens — Zero-leak API access for AI agents and MCP servers](site/public/og-image.png)
+
 > Zero-leak API access for AI agents and MCP servers.
 
 AI agents and local MCP servers love reading raw API keys (`ghp_...`, `sk_live_...`, `sk-ant-...`) straight out of `.env` or `mcp.json`. If a prompt injection or rogue tool reads your environment, that key is gone until you rotate it.
@@ -113,6 +115,6 @@ Built-in presets: `github`, `stripe`, `openai`, `anthropic`, `linear`, `slack`.
 
 ## Authors & License
 
-Created by **Danish Shakeel** for **[Alesia](https://getalesia.com)** (`ephtokens.dev`).
+Created by **Danish Shakeel** and **[Alesia](https://getalesia.com)** (`ephtokens.dev`).
 
 Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
