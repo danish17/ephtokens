@@ -7,7 +7,7 @@ description = "Local ephemeral token minter and loopback HTTP proxy backed by th
 homepage = "https://ephtokens.dev"
 license = "Apache-2.0"
 readme = "README.md"
-exclude = ["site/**", "docs/**", "npm/**", ".github/**"]
+exclude = ["site/**", "docs/**", "npm/**", "scripts/**", ".github/**"]
 
 [[bin]]
 name = "eph"

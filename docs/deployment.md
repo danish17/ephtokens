@@ -17,13 +17,17 @@ Configure these repository secrets and variables in GitHub (`Settings -> Secrets
 
 ## Publishing a New Crate Release
 
-1. Bump `version` in `Cargo.toml` and update `README.md` if needed.
-2. Commit and push to `main`.
-3. Tag and push a `v*` release tag:
+Use the release script to bump `Cargo.toml` and `npm/package.json`, update `CHANGELOG.md`, and open a release PR against `staging`:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+./scripts/release.sh patch   # or minor, major, or explicit e.g. 0.2.0
+```
+
+Once the PR is merged into `main`, tag and push the release:
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 `.github/workflows/publish-crate.yml` runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `cargo publish`. You can also trigger it manually from the Actions tab (`workflow_dispatch`).
