@@ -47,5 +47,24 @@ export async function generateMetadata(props: {
     alternates: {
       canonical: page.url,
     },
+    openGraph: {
+      title: `${page.data.title} — ephtokens docs`,
+      description: page.data.description,
+      url: page.url,
+      images: [
+        {
+          url: "/og-image.png",
+          width: 1200,
+          height: 630,
+          alt: "ephtokens — zero-leak api access for ai agents",
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${page.data.title} — ephtokens docs`,
+      description: page.data.description,
+      images: ["/og-image.png"],
+    },
   };
 }

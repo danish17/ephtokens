@@ -36,20 +36,20 @@ export const metadata: Metadata = {
       "Store real API keys in your OS Keychain and give AI agents short-lived, scoped eph_ tokens that auto-revoke on exit.",
     images: [
       {
-        url: "/icon-512.png",
-        width: 512,
-        height: 512,
-        alt: "ephtokens logo",
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "ephtokens — zero-leak api access for ai agents",
       },
     ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title:
       "ephtokens (eph) — Zero-leak API access for AI agents and MCP servers",
     description:
       "Store real API keys in your OS Keychain and give AI agents short-lived, scoped eph_ tokens that auto-revoke on exit.",
-    images: ["/icon-512.png"],
+    images: ["/og-image.png"],
   },
   robots: {
     index: true,
