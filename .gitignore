@@ -8,3 +8,8 @@
 *.key
 .wrangler/
 /npm/vendor/
+/site/node_modules/
+/site/.next/
+/site/out/
+/site/.source/
+/site/next-env.d.ts

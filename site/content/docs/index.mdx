@@ -1,0 +1,47 @@
+---
+title: Introduction
+description: Zero-leak API access for AI agents and MCP servers, backed by your OS Keychain.
+---
+
+AI agents and local MCP servers routinely read long-lived API keys (`ghp_...`, `sk_live_...`, `sk-ant-...`) from `.env` or `mcp.json`. If a prompt injection or rogue tool reads your environment, that key is compromised until you rotate it.
+
+**ephtokens (`eph`)** solves this locally without changing upstream APIs:
+
+1. **OS Keychain storage:** Real upstream secrets live exclusively in macOS Keychain, Linux Secret Service, or Windows Credential Manager.
+2. **Scoped `eph_` tokens:** Mint short-lived tokens with a TTL, optional `--max-requests` quota, and allowed HTTP method/path globs.
+3. **Loopback proxy (`127.0.0.1`):** Validates every request, swaps `eph_...` for the real secret in memory, and streams HTTPS upstream.
+4. **Instant exit revocation:** `eph run` wraps any agent, MCP server, or script and revokes the token the moment the child process exits.
+
+## Install
+
+```bash
+# Shell installer (macOS / Linux)
+curl -fsSL https://ephtokens.dev/install.sh | sh
+
+# npm / npx (macOS / Linux / Windows)
+npm install -g ephtokens
+
+# Cargo (Rust)
+cargo install ephtokens
+```
+
+## 60-Second Quickstart
+
+Run the interactive setup wizard to pick a proxy mode and save your first API key:
+
+```bash
+eph setup
+```
+
+Then run an agent or script with a least-privilege token:
+
+```bash
+eph run --grant github:GET:/repos/* --ttl 15m --max-requests 50 -- \
+  sh -c 'curl -s -H "Authorization: Bearer $GITHUB_TOKEN" "$GITHUB_API_URL/repos/octocat/Hello-World"'
+```
+
+Inspect the audit log:
+
+```bash
+eph logs --limit 20
+```

@@ -1,0 +1,28 @@
+---
+title: Development
+description: Building, testing, and contributing to ephtokens.
+---
+
+## Prerequisites
+
+- Rust toolchain (Edition 2024) with `rustfmt` and `clippy`
+- On Linux: `libdbus-1-dev` and `pkg-config` (`sudo apt install libdbus-1-dev pkg-config`)
+
+## Local Testing Overrides
+
+Avoid touching your personal `~/.config/ephtokens/` state during development:
+
+```bash
+export EPH_CONFIG_DIR=/tmp/eph-dev-config
+export EPH_DB_PATH=/tmp/eph-dev-config/state.db
+```
+
+## Running Checks
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+All integration tests in `tests/e2e_proxy.rs` run against a mock upstream HTTP server and an in-memory vault (`MemoryVault`), so they pass in headless CI without a desktop keyring daemon.

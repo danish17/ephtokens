@@ -42,6 +42,8 @@ pub enum Commands {
         /// Target shell (bash, zsh, fish, powershell, elvish)
         shell: clap_complete::Shell,
     },
+    /// Update eph to the latest GitHub Release (verifies SHA-256 checksum)
+    Update(UpdateArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -200,4 +202,11 @@ pub struct LogsArgs {
     /// Filter by service name
     #[arg(long)]
     pub service: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateArgs {
+    /// Only check if a newer version is available without installing
+    #[arg(long)]
+    pub check: bool,
 }

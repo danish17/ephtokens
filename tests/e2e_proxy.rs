@@ -500,4 +500,72 @@ async fn https_connect_proxy_mitm_swaps_secret_and_enforces_scope() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // Unregistered host over HTTPS_PROXY CONNECT must be rejected (no open proxy / SSRF).
+    let ssrf_attempt = client
+        .get("https://169.254.169.254/latest/meta-data/")
+        .bearer_auth(&raw_token)
+        .send()
+        .await;
+    assert!(ssrf_attempt.is_err());
+}
+
+#[tokio::test]
+async fn connection_nominated_headers_are_stripped_and_case_insensitive_bearer() {
+    let seen_smuggled = Arc::new(AtomicUsize::new(0));
+    let app = Router::new().route(
+        "/repos/test",
+        get({
+            let seen_smuggled = Arc::clone(&seen_smuggled);
+            move |headers: HeaderMap| {
+                let seen_smuggled = Arc::clone(&seen_smuggled);
+                async move {
+                    if headers.contains_key("x-smuggled-header") {
+                        seen_smuggled.fetch_add(1, Ordering::SeqCst);
+                    }
+                    (StatusCode::OK, "ok")
+                }
+            }
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let vault: Arc<dyn SecretVault> = Arc::new(MemoryVault::new());
+    setup_service(
+        &store,
+        vault.as_ref(),
+        "github",
+        &format!("http://{upstream_addr}"),
+        AuthType::Bearer,
+        "Authorization",
+        "ghp_real",
+    );
+    let proxy_url = start_test_proxy(Arc::clone(&store), Arc::clone(&vault)).await;
+    let (_id, raw_token) = mint_test_token(
+        &store,
+        "github",
+        vec!["GET"],
+        vec!["/repos/*"],
+        None,
+        Duration::minutes(5),
+    );
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .get(format!("{proxy_url}/p/github/repos/test"))
+        .header("Authorization", format!("BEARER {raw_token}"))
+        .header("Connection", "X-Smuggled-Header")
+        .header("X-Smuggled-Header", "should-be-stripped")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(seen_smuggled.load(Ordering::SeqCst), 0);
 }

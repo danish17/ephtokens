@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -41,6 +41,7 @@ impl ProxyState {
     pub fn new(store: Arc<Store>, vault: Arc<dyn SecretVault>) -> Result<Self> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(15))
             .build()
             .context("failed to build upstream HTTP client")?;
         Ok(Self {
@@ -214,31 +215,13 @@ async fn handle_connect(state: ProxyState, req: hyper::Request<Incoming>) -> Res
             .body(Body::empty())
             .unwrap_or_else(|_| StatusCode::OK.into_response())
     } else {
-        // Unregistered host: transparent TCP tunnel passthrough.
-        tokio::spawn(async move {
-            match hyper::upgrade::on(req).await {
-                Ok(upgraded) => {
-                    let mut upgraded = TokioIo::new(upgraded);
-                    match tokio::net::TcpStream::connect(&authority).await {
-                        Ok(mut upstream) => {
-                            let _ =
-                                tokio::io::copy_bidirectional(&mut upgraded, &mut upstream).await;
-                        }
-                        Err(e) => {
-                            warn!(authority = %authority, error = %e, "CONNECT tunnel upstream connect failed");
-                        }
-                    }
-                }
-                Err(e) => {
-                    warn!(authority = %authority, error = %e, "CONNECT tunnel upgrade failed");
-                }
-            }
-        });
-
-        Response::builder()
-            .status(StatusCode::OK)
-            .body(Body::empty())
-            .unwrap_or_else(|_| StatusCode::OK.into_response())
+        // Least-privilege: do not act as an open proxy to unregistered hosts, loopback, or LAN IPs.
+        warn!(host = %host, "blocked CONNECT to unregistered host");
+        json_error(
+            StatusCode::FORBIDDEN,
+            "DENY_UNREGISTERED_HOST",
+            &format!("CONNECT tunnel to unregistered host '{host}' is not allowed"),
+        )
     }
 }
 
@@ -504,11 +487,10 @@ fn extract_ephemeral_token(headers: &HeaderMap, custom_header: Option<&str>) -> 
         .and_then(|v| v.to_str().ok())
     {
         let trimmed = val.trim();
-        if let Some(bearer) = trimmed
-            .strip_prefix("Bearer ")
-            .or_else(|| trimmed.strip_prefix("bearer "))
+        if let Some((scheme, token)) = trimmed.split_once(' ')
+            && scheme.eq_ignore_ascii_case("bearer")
         {
-            let tok = bearer.trim();
+            let tok = token.trim();
             if tok.starts_with("eph_") {
                 return Some(tok.to_string());
             }
@@ -554,14 +536,38 @@ fn is_hop_by_hop(name: &str) -> bool {
     )
 }
 
+fn connection_nominated_headers(headers: &HeaderMap) -> Vec<String> {
+    headers
+        .get_all(http::header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(','))
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
+fn connection_nominated_reqwest_headers(headers: &reqwest::header::HeaderMap) -> Vec<String> {
+    headers
+        .get_all(reqwest::header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(','))
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
 fn filter_request_headers(
     headers: &HeaderMap,
     service_auth_header: &str,
 ) -> reqwest::header::HeaderMap {
+    let nominated = connection_nominated_headers(headers);
     let mut out = reqwest::header::HeaderMap::new();
     for (name, value) in headers.iter() {
         let lower = name.as_str().to_ascii_lowercase();
         if is_hop_by_hop(&lower)
+            || nominated.iter().any(|n| n == &lower)
             || lower == "host"
             || lower == "authorization"
             || lower == "x-eph-token"
@@ -581,10 +587,14 @@ fn filter_request_headers(
 }
 
 fn filter_response_headers(headers: &reqwest::header::HeaderMap) -> HeaderMap {
+    let nominated = connection_nominated_reqwest_headers(headers);
     let mut out = HeaderMap::new();
     for (name, value) in headers.iter() {
         let lower = name.as_str().to_ascii_lowercase();
-        if is_hop_by_hop(&lower) || lower == "content-length" {
+        if is_hop_by_hop(&lower)
+            || nominated.iter().any(|n| n == &lower)
+            || lower == "content-length"
+        {
             continue;
         }
         if let (Ok(an), Ok(av)) = (

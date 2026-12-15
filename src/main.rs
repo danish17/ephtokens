@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 use ephtokens::ca::LocalCa;
 use ephtokens::cli::{
     AuthSchemeArg, Cli, Commands, LogsArgs, MintArgs, ModeArg, ProxyArgs, RevokeArgs, RunArgs,
-    ServiceAddArgs, ServiceCommands, TokensArgs,
+    ServiceAddArgs, ServiceCommands, TokensArgs, UpdateArgs,
 };
 use ephtokens::config::{AppConfig, OperatingMode};
 use ephtokens::output;
@@ -90,6 +90,7 @@ async fn dispatch_command(
         Commands::Proxy(args) => cmd_proxy(store, vault, args).await,
         Commands::Run(args) => cmd_run(store, vault, args).await,
         Commands::Logs(args) => cmd_logs(&store, args, as_json),
+        Commands::Update(args) => cmd_update(args, as_json).await,
         Commands::Completions { .. } => unreachable!(),
     }
 }
@@ -979,5 +980,170 @@ fn cmd_logs(store: &Store, args: LogsArgs, as_json: bool) -> Result<()> {
         ]);
     }
     println!("{table}");
+    Ok(())
+}
+
+fn current_release_target() -> Result<(&'static str, &'static str)> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Ok(("aarch64-apple-darwin", "tar.gz")),
+        ("macos", "x86_64") => Ok(("x86_64-apple-darwin", "tar.gz")),
+        ("linux", "x86_64") => Ok(("x86_64-unknown-linux-gnu", "tar.gz")),
+        ("linux", "aarch64") => Ok(("aarch64-unknown-linux-gnu", "tar.gz")),
+        ("windows", "x86_64") => Ok(("x86_64-pc-windows-msvc", "zip")),
+        (os, arch) => bail!("self-update is not supported on {os}/{arch}"),
+    }
+}
+
+async fn cmd_update(args: UpdateArgs, as_json: bool) -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let current = env!("CARGO_PKG_VERSION");
+    let client = reqwest::Client::builder()
+        .user_agent(format!("ephtokens/{current}"))
+        .build()?;
+
+    let release_body = client
+        .get("https://api.github.com/repos/danish17/ephtokens/releases/latest")
+        .send()
+        .await
+        .context("failed checking latest release on GitHub")?
+        .error_for_status()
+        .context("GitHub Releases API returned an error")?
+        .text()
+        .await?;
+    let release: serde_json::Value = serde_json::from_str(&release_body)?;
+
+    let tag = release
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .context("missing tag_name in GitHub release response")?;
+    let latest = tag.trim_start_matches('v');
+
+    if latest == current {
+        if as_json {
+            output::print_json(&json!({
+                "current": current,
+                "latest": latest,
+                "update_available": false,
+            }));
+        } else {
+            println!("{} (v{current})", output::ok_label("Already up to date"));
+        }
+        return Ok(());
+    }
+
+    if args.check {
+        if as_json {
+            output::print_json(&json!({
+                "current": current,
+                "latest": latest,
+                "update_available": true,
+            }));
+        } else {
+            println!(
+                "Update available: v{current} -> {} (run `eph update` to install)",
+                output::cyan_label(&format!("v{latest}"))
+            );
+        }
+        return Ok(());
+    }
+
+    let (target, ext) = current_release_target()?;
+    if ext == "zip" {
+        bail!("on Windows, update via `npm i -g ephtokens@latest` or `cargo install ephtokens`");
+    }
+
+    let archive_name = format!("ephtokens-{target}.{ext}");
+    let base_url = format!("https://github.com/danish17/ephtokens/releases/download/{tag}");
+
+    println!(
+        "Downloading {} ({target})...",
+        output::cyan_label(&format!("v{latest}"))
+    );
+
+    let archive_bytes = client
+        .get(format!("{base_url}/{archive_name}"))
+        .send()
+        .await?
+        .error_for_status()
+        .with_context(|| format!("failed downloading {archive_name}"))?
+        .bytes()
+        .await?;
+
+    let checksums_text = client
+        .get(format!("{base_url}/checksums.txt"))
+        .send()
+        .await?
+        .error_for_status()
+        .context("failed downloading checksums.txt")?
+        .text()
+        .await?;
+
+    let expected_sha = checksums_text
+        .lines()
+        .find(|line| line.trim().ends_with(&archive_name))
+        .and_then(|line| line.split_whitespace().next())
+        .with_context(|| format!("checksum missing for {archive_name}"))?;
+
+    let actual_sha = hex::encode(Sha256::digest(&archive_bytes));
+    if !expected_sha.eq_ignore_ascii_case(&actual_sha) {
+        bail!("SHA-256 checksum mismatch for {archive_name}");
+    }
+
+    let exe_path = std::env::current_exe().context("could not locate current eph binary")?;
+    let exe_dir = exe_path
+        .parent()
+        .context("current executable has no parent directory")?;
+    let tmp_dir = std::env::temp_dir().join(format!("eph-update-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir)?;
+
+    let archive_path = tmp_dir.join(&archive_name);
+    std::fs::write(&archive_path, &archive_bytes)?;
+
+    let status = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive_path)
+        .arg("-C")
+        .arg(&tmp_dir)
+        .status()
+        .context("failed invoking tar to extract update")?;
+    if !status.success() {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        bail!("tar failed extracting {archive_name}");
+    }
+
+    let extracted_bin = tmp_dir.join("eph");
+    let staged_bin = exe_dir.join(format!(".eph.new.{}", std::process::id()));
+    std::fs::copy(&extracted_bin, &staged_bin).with_context(|| {
+        format!(
+            "failed writing updated binary to {} (try `curl -fsSL https://ephtokens.dev/install.sh | sh`)",
+            exe_dir.display()
+        )
+    })?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&staged_bin, std::fs::Permissions::from_mode(0o755))?;
+    }
+
+    std::fs::rename(&staged_bin, &exe_path)?;
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    if as_json {
+        output::print_json(&json!({
+            "updated": true,
+            "previous": current,
+            "current": latest,
+            "path": exe_path,
+        }));
+    } else {
+        println!(
+            "{} eph v{current} -> {} ({})",
+            output::ok_label("Updated"),
+            output::cyan_label(&format!("v{latest}")),
+            exe_path.display()
+        );
+    }
     Ok(())
 }

@@ -1,0 +1,27 @@
+# ephtokens (eph)
+
+> Zero-leak API access for AI agents and MCP servers.
+
+ephtokens is an open-source (Apache-2.0) Rust CLI and local loopback proxy that keeps real API keys in your OS Keychain (macOS Keychain, Linux Secret Service, Windows Credential Manager) and gives AI agents, MCP servers, and scripts short-lived, scoped `eph_` tokens that automatically revoke when the child process exits.
+
+## Install
+
+- Shell (macOS / Linux): `curl -fsSL https://ephtokens.dev/install.sh | sh`
+- npm / npx: `npm i -g ephtokens`
+- Cargo: `cargo install ephtokens`
+
+## Key Capabilities
+
+- **OS Keychain Vault:** Real secrets are stored exclusively in the OS Keychain; public lookups return masked values only.
+- **Scoped Ephemeral Tokens:** `eph_` tokens support TTL (`--ttl 15m`), max request quotas (`--max-requests 50`), and HTTP method/path glob rules (`--allow "GET:/repos/*"`).
+- **Two Operating Modes:** `loopback` (zero CA, injects `*_BASE_URL`) and `https-proxy` (local CA + `HTTPS_PROXY` CONNECT MITM).
+- **Auto-Revocation:** `eph run` revokes the token immediately on child exit.
+- **Part of the Alesia Ecosystem:** Built by Danish Shakeel (https://iamdani.sh) as the open-source credential layer pairing with Alesia (https://getalesia.com).
+
+## Documentation
+
+- [Overview & Quickstart](https://ephtokens.dev/docs)
+- [CLI Reference](https://ephtokens.dev/docs/cli)
+- [Operating Modes](https://ephtokens.dev/docs/modes)
+- [Architecture & Security](https://ephtokens.dev/docs/architecture)
+- [Development](https://ephtokens.dev/docs/development)

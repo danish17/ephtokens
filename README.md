@@ -1,5 +1,7 @@
 # ephtokens (`eph`)
 
+> Zero-leak API access for AI agents and MCP servers.
+
 AI agents and local MCP servers love reading raw API keys (`ghp_...`, `sk_live_...`, `sk-ant-...`) straight out of `.env` or `mcp.json`. If a prompt injection or rogue tool reads your environment, that key is gone until you rotate it.
 
 `ephtokens` fixes this locally without changing your upstream APIs:
@@ -83,8 +85,9 @@ eph tokens
 eph revoke tok_8f3a1c2b
 eph revoke --all
 
-# Machine-readable JSON & shell completions
+# Machine-readable JSON, self-update & shell completions
 eph tokens --json
+eph update
 eph completions zsh > ~/.zfunc/_eph
 ```
 

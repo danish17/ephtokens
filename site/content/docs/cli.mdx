@@ -1,0 +1,104 @@
+---
+title: CLI Reference
+description: Complete reference for every eph subcommand and flag.
+---
+
+## `eph setup`
+
+Interactive wizard that configures your default proxy mode (`loopback` or `https-proxy`) in `~/.config/ephtokens/config.toml` and lets you select built-in presets (`github`, `stripe`, `openai`, `anthropic`, `linear`, `slack`) to store in your OS Keychain.
+
+## `eph service`
+
+Manage registered upstream services and OS Keychain secrets:
+
+```bash
+# Using a built-in preset
+eph service add github --preset github --display-name "Work GitHub" --tags "work,oss"
+
+# Custom upstream API
+eph service add custom-api \
+  --url https://api.example.com \
+  --auth header \
+  --header X-API-Key \
+  --token-env EXAMPLE_API_KEY \
+  --url-env EXAMPLE_BASE_URL \
+  --description "Internal staging API"
+
+# List registered services (never prints raw secrets)
+eph service list
+eph service list --json
+
+# Remove service metadata and delete Keychain entry
+eph service remove custom-api
+```
+
+## `eph mint`
+
+Mint a short-lived, scoped `eph_...` token for standalone proxy usage:
+
+```bash
+eph mint github \
+  --ttl 15m \
+  --max-requests 50 \
+  --allow "GET:/repos/*,GET:/user" \
+  --label "mcp-github"
+```
+
+Pass `--allow-all` instead of `--allow` to grant `*:/**`.
+
+## `eph tokens` & `eph revoke`
+
+```bash
+# List active, expired, exhausted, and revoked tokens
+eph tokens
+eph tokens --service github --json
+
+# Revoke immediately
+eph revoke tok_8f3a1c2b
+eph revoke --service github
+eph revoke --all
+```
+
+## `eph run`
+
+Wrap any command with one or more scoped tokens, an in-process loopback proxy, and automatic revocation on exit:
+
+```bash
+eph run \
+  --grant github:GET:/repos/* \
+  --grant openai:POST:/v1/chat/completions \
+  --ttl 20m \
+  --max-requests 100 \
+  -- claude
+```
+
+## `eph proxy` & `eph logs`
+
+```bash
+# Start standalone loopback proxy on 127.0.0.1:8787
+eph proxy --port 8787
+
+# Inspect recent ALLOW / DENY_* events
+eph logs --limit 20
+eph logs --service github --json
+```
+
+## `eph completions`
+
+Generate shell completions for `bash`, `zsh`, `fish`, `powershell`, or `elvish`:
+
+```bash
+eph completions zsh > ~/.zfunc/_eph
+```
+
+## `eph update`
+
+Check for or install the latest GitHub Release of `eph` (verifies the archive against `checksums.txt` SHA-256 before replacing the binary):
+
+```bash
+# Check if a newer release exists
+eph update --check
+
+# Download, verify SHA-256, and update in place
+eph update
+```

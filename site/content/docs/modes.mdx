@@ -1,0 +1,22 @@
+---
+title: Operating Modes
+description: Choose between Loopback URL Proxy (zero CA) and Transparent HTTPS Proxy (local CA).
+---
+
+`ephtokens` supports two proxy modes. Set your default during `eph setup` or override per invocation with `--mode`.
+
+## `loopback` (Default)
+
+Zero root certificates or system trust changes required.
+
+- `eph run` binds an in-process HTTP server to `127.0.0.1:<port>`.
+- Injects service base-URL env vars (`GITHUB_API_URL`, `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `EPH_BASE_URL`) pointing to `http://127.0.0.1:<port>/p/<service>`, alongside `eph_...` tokens.
+- Works out of the box with Claude/Anthropic SDKs, OpenAI SDKs, Stripe SDKs, `curl`, and MCP servers that honor base-URL overrides.
+
+## `https-proxy` (Transparent Local CA)
+
+For CLIs and SDKs that hardcode upstream URLs (such as `gh`, `git`, `curl`, or Python/Go tools) and ignore `*_BASE_URL`:
+
+- `ephtokens` generates a local Root CA in `~/.config/ephtokens/ca/` (`ca-cert.pem` and `0600` `ca-key.pem`) and dynamically signs leaf TLS certificates per registered upstream host.
+- `eph run --mode https-proxy` injects `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, and `CURL_CA_BUNDLE`.
+- Only registered service hosts are intercepted via `CONNECT`; unregistered hosts are rejected with `403 Forbidden` (`DENY_UNREGISTERED_HOST`) so the proxy never acts as an open tunnel.

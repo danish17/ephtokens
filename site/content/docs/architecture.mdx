@@ -1,0 +1,16 @@
+---
+title: Architecture & Security
+description: How ephtokens isolates secrets, enforces scopes, and prevents bypasses.
+---
+
+## Storage Split
+
+- **OS Keychain (`src/vault.rs`):** Real upstream keys are stored under `service = "ephtokens"` and `account = "svc:<name>"`. Public `SecretVault::get_secret` returns only a masked string (e.g. `ghp_...1234`), while raw secret reading is sealed inside the crate (`pub(crate)`) for `proxy.rs` alone.
+- **SQLite (`~/.config/ephtokens/state.db`, `src/store.rs`):** Stores `services`, `tokens` (SHA-256 `token_hash` only), and `audit_logs` with `0700` directory and `0600` file permissions on Unix.
+
+## Request Validation Pipeline
+
+1. **Path normalization:** Resolves `.`, `..`, and percent-encoded `%2e%2e` traversal segments before scope checks and before forwarding upstream.
+2. **Token lookup & atomic quota:** Validates existence, service binding, `revoked_at`, `expires_at`, and scope rules, then atomically increments `request_count` in SQLite (`WHERE revoked_at IS NULL AND (max_requests IS NULL OR request_count < max_requests)`).
+3. **Header sanitization:** Strips `Host`, `Authorization`, `X-Eph-Token`, custom service auth headers, static hop-by-hop headers, and any header nominated in `Connection:`.
+4. **Streaming:** Streams request and response bodies (including SSE `text/event-stream` chunks) over `rustls` without buffering responses in memory.
